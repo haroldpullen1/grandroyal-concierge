@@ -1,0 +1,10 @@
+{
+  "name": "grandroyal-concierge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "GrandRoyal AI Travel Concierge API (Claude Haiku + Travelpayouts) on Vercel",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0"
+  }
+}
