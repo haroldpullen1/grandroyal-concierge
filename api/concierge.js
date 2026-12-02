@@ -38,7 +38,6 @@ const TOOLS = [
       },
       required: ['origin_city'],
     },
-    strict: true,
   },
   {
     name: 'search_flight_price',
@@ -54,7 +53,6 @@ const TOOLS = [
       },
       required: ['origin_city', 'destination_city'],
     },
-    strict: true,
   },
 ];
 
@@ -167,6 +165,7 @@ export default async function handler(req, res) {
     }
     return res.status(200).json({ reply: 'That took a few steps — could you narrow it down a little (where from, budget, rough dates)?' });
   } catch (e) {
-    return res.status(500).json({ error: 'Concierge is briefly unavailable. Please try again.' });
+    console.error('concierge error:', e);
+    return res.status(500).json({ error: 'Concierge is briefly unavailable. Please try again.', detail: String((e && e.message) || e) });
   }
 }
