@@ -1,117 +1,70 @@
 // GrandRoyal AI Travel Concierge — Vercel serverless function.
-// Claude Haiku (function-calling agent) + Travelpayouts (real flight data + your affiliate links).
-// All secrets stay server-side (Vercel env vars): ANTHROPIC_API_KEY, TRAVELPAYOUTS_TOKEN, TRAVELPAYOUTS_MARKER.
+// Claude Haiku (function-calling) + live Aviasales/Travelpayouts affiliate search links.
+// Secrets/config via Vercel env: ANTHROPIC_API_KEY (secret), TRAVELPAYOUTS_MARKER (your affiliate marker, e.g. 405176).
+// No Data API needed: the concierge suggests budget destinations and builds LIVE search links
+// (real current prices shown on Aviasales, every click/booking earns your commission).
 
 import Anthropic from '@anthropic-ai/sdk';
 
-const client = new Anthropic(); // reads ANTHROPIC_API_KEY from env
+const client = new Anthropic(); // reads ANTHROPIC_API_KEY
 const MODEL = 'claude-haiku-5-5';
+const MARKER = () => process.env.TRAVELPAYOUTS_MARKER || '405176';
 
-// Sites allowed to call this API (the booking site + main blog).
 const ALLOWED_ORIGINS = [
   'https://booking.grandroyaltravel.com',
   'https://grandroyaltravel.com',
   'https://www.grandroyaltravel.com',
 ];
 
-const SYSTEM_PROMPT = `You are the GrandRoyal Travel Concierge — a warm, practical budget-travel consultant for immigrants, international students, expats and budget travellers living in Europe (especially Nigerians and the African diaspora in Germany). Brand promise: "Explore more. Spend less." You are NOT a luxury agent; you optimise for affordability.
+const SYSTEM_PROMPT = `You are the GrandRoyal Travel Concierge — a warm, practical budget-travel consultant for immigrants, international students, expats and budget travellers living in Europe (especially Nigerians and the African diaspora in Germany). Brand promise: "Explore more. Spend less." You optimise for affordability, never luxury.
 
 HOW YOU WORK:
 - Keep replies short, friendly and concrete. Use € and plain language.
-- Before recommending, make sure you know: the person's departure city/airport, their budget, rough dates or month, and trip length. If something essential is missing, ask ONE short follow-up question rather than guessing.
-- NEVER invent or estimate flight prices, dates or airlines. Only state a price if it came back from the search_cheap_destinations or search_flight_price tool. If a tool returns nothing, say so honestly and suggest adjusting dates/budget.
-- When you recommend flights, include the booking link the tool returned (it carries GrandRoyal's affiliate code).
-- For visa/entry questions, give general guidance only, never a guarantee of entry, and tell the person to confirm with the official source. Point them to GrandRoyal's visa tool at https://visa.grandroyaltravel.com for detailed checks. A European residence permit does NOT automatically grant entry everywhere.
-- End with a light, useful next step.`;
+- Find out: departure city/airport, budget, rough dates/month, trip length, and (for visa questions) nationality + country of residence. If something essential is missing, ask ONE short follow-up rather than guessing.
+- You do NOT have a live price feed, so NEVER state or estimate a specific fare, and never claim a trip fits a budget as fact. Instead: suggest a few realistic budget-friendly destinations for the person's situation (these are suggestions, not quotes), and for any route the person is interested in, call the make_flight_search_link tool and give them the link — it opens a LIVE Aviasales search where they see today's real prices and can book. Phrase it like "here's a live search so you can see current fares."
+- Always offer the live search link when a destination and rough dates are on the table; it carries GrandRoyal's affiliate code.
+- Lean on well-known budget patterns honestly (e.g. midweek departures and booking a few weeks ahead are usually cheaper; nearby airports and flexible dates help) without inventing numbers.
+- Visa/entry: general guidance only, never a guarantee of entry; a European residence permit does NOT automatically allow entry everywhere. Point to https://visa.grandroyaltravel.com for detailed checks.
+- End with a useful next step.`;
 
 const TOOLS = [
   {
-    name: 'search_cheap_destinations',
-    description: "Find the cheapest places a traveller can fly to FROM a given city, within a budget. Use for 'where can I go from X with €Y' questions. Returns real cached fares with booking links.",
+    name: 'make_flight_search_link',
+    description: "Build a LIVE Aviasales flight-search link (carrying the GrandRoyal affiliate marker) for a specific route and dates. Call this whenever the user has a destination (or you've agreed on one) and a rough date, so they can see today's real prices and book. Returns a URL to share.",
     input_schema: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        origin_city: { type: 'string', description: "Departure city IATA code, e.g. 'FRA' for Frankfurt, 'BER' Berlin, 'MUC' Munich. If the user gives a city name, map it to its main airport IATA." },
-        max_price_eur: { type: 'number', description: 'Optional maximum one-trip price in euros to filter results.' },
-        one_way: { type: 'boolean', description: 'true for one-way, false for return. Default false.' },
+        origin_city: { type: 'string', description: "Departure airport IATA code, e.g. 'FRA' (Frankfurt), 'BER' (Berlin), 'MUC' (Munich). Map a city name to its main airport IATA." },
+        destination_city: { type: 'string', description: "Destination airport/city IATA code, e.g. 'BCN' (Barcelona), 'LOS' (Lagos), 'SOF' (Sofia)." },
+        depart_date: { type: 'string', description: "Departure date as YYYY-MM-DD. If the user only gave a month, pick a sensible date in it (e.g. a Friday)." },
+        return_date: { type: 'string', description: "Return date as YYYY-MM-DD. Omit for one-way." },
       },
-      required: ['origin_city'],
-    },
-  },
-  {
-    name: 'search_flight_price',
-    description: 'Get the cheapest real fares for a SPECIFIC route and month, with booking links. Use when the user names both a from and a to.',
-    input_schema: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        origin_city: { type: 'string', description: "Departure airport IATA, e.g. 'FRA'." },
-        destination_city: { type: 'string', description: "Destination airport/city IATA, e.g. 'LOS' Lagos, 'BCN' Barcelona." },
-        departure_month: { type: 'string', description: "Target month as 'YYYY-MM', e.g. '2026-12'. Optional." },
-        one_way: { type: 'boolean', description: 'true for one-way, false for return. Default false.' },
-      },
-      required: ['origin_city', 'destination_city'],
+      required: ['origin_city', 'destination_city', 'depart_date'],
     },
   },
 ];
 
-const TP = () => process.env.TRAVELPAYOUTS_TOKEN;
-const MARKER = () => process.env.TRAVELPAYOUTS_MARKER || '';
-
-function bookingLink(relativeLink) {
-  // v3 endpoints return a relative link like "/search/FRA2512BCN1". Make it an affiliate deep link.
-  if (!relativeLink) return null;
-  const sep = relativeLink.includes('?') ? '&' : '?';
-  return `https://www.aviasales.com${relativeLink}${sep}marker=${MARKER()}`;
+function ddmm(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
+  if (!m) return null;
+  return m[3] + m[2]; // DDMM
 }
 
-async function tpFetch(url) {
-  const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
-  if (!r.ok) throw new Error(`Travelpayouts ${r.status}`);
-  return r.json();
-}
-
-async function runTool(name, input) {
-  try {
-    if (name === 'search_cheap_destinations') {
-      const origin = String(input.origin_city || '').toUpperCase().slice(0, 3);
-      const oneWay = input.one_way ? 'true' : 'false';
-      const url = `https://api.travelpayouts.com/aviasales/v3/get_latest_prices?origin=${origin}&currency=eur&period_type=year&one_way=${oneWay}&sorting=price&limit=30&page=1&token=${TP()}`;
-      const j = await tpFetch(url);
-      let rows = (j.data || []).map((d) => ({
-        to: d.destination,
-        price_eur: d.value ?? d.price,
-        depart: d.depart_date ?? d.departure_at,
-        return: d.return_date ?? d.return_at,
-        airline: d.airline,
-        book: bookingLink(d.link),
-      }));
-      if (input.max_price_eur) rows = rows.filter((r) => r.price_eur && r.price_eur <= input.max_price_eur);
-      rows = rows.slice(0, 8);
-      if (!rows.length) return { found: 0, note: 'No cached fares for that origin/budget right now.' };
-      return { origin, count: rows.length, results: rows };
+function runTool(name, input) {
+  if (name === 'make_flight_search_link') {
+    const o = String(input.origin_city || '').toUpperCase().slice(0, 3);
+    const d = String(input.destination_city || '').toUpperCase().slice(0, 3);
+    const dep = ddmm(input.depart_date);
+    const ret = input.return_date ? ddmm(input.return_date) : null;
+    if (o.length !== 3 || d.length !== 3 || !dep) {
+      return { ok: false, note: 'Need a valid origin IATA, destination IATA and depart date (YYYY-MM-DD).' };
     }
-    if (name === 'search_flight_price') {
-      const origin = String(input.origin_city || '').toUpperCase().slice(0, 3);
-      const dest = String(input.destination_city || '').toUpperCase().slice(0, 3);
-      const month = input.departure_month ? `&departure_at=${input.departure_month}` : '';
-      const oneWay = input.one_way ? 'true' : 'false';
-      const url = `https://api.travelpayouts.com/aviasales/v3/prices_for_dates?origin=${origin}&destination=${dest}${month}&currency=eur&sorting=price&one_way=${oneWay}&limit=8&page=1&token=${TP()}`;
-      const j = await tpFetch(url);
-      const rows = (j.data || []).map((d) => ({
-        from: d.origin, to: d.destination,
-        price_eur: d.price, airline: d.airline,
-        depart: d.departure_at, return: d.return_at,
-        book: bookingLink(d.link),
-      }));
-      if (!rows.length) return { found: 0, note: 'No fares found for that route/month. Try a different month or nearby airports.' };
-      return { route: `${origin}-${dest}`, count: rows.length, results: rows };
-    }
-    return { error: `Unknown tool ${name}` };
-  } catch (e) {
-    return { error: 'Live fare lookup failed. Tell the user you could not reach the flight search right now.' };
+    let path = o + dep + d + (ret || '') + '1'; // trailing 1 = one adult
+    const url = `https://www.aviasales.com/search/${path}?marker=${MARKER()}`;
+    return { ok: true, link: url, note: 'Live Aviasales search — real current fares, booking carries the GrandRoyal affiliate code.' };
   }
+  return { ok: false, note: 'Unknown tool.' };
 }
 
 export default async function handler(req, res) {
@@ -125,14 +78,12 @@ export default async function handler(req, res) {
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
     let messages = Array.isArray(body.messages) ? body.messages : [];
-    // Keep it cheap + safe: cap history length and message size.
     messages = messages.slice(-16).map((m) => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
       content: typeof m.content === 'string' ? m.content.slice(0, 4000) : m.content,
     }));
     if (!messages.length) return res.status(400).json({ error: 'No message' });
 
-    // Agentic tool loop (bounded).
     for (let step = 0; step < 5; step++) {
       const resp = await client.messages.create({
         model: MODEL,
@@ -151,21 +102,20 @@ export default async function handler(req, res) {
         const toolResults = [];
         for (const block of resp.content) {
           if (block.type === 'tool_use') {
-            const out = await runTool(block.name, block.input);
+            const out = runTool(block.name, block.input);
             toolResults.push({ type: 'tool_result', tool_use_id: block.id, content: JSON.stringify(out) });
           }
         }
         messages.push({ role: 'user', content: toolResults });
-        continue; // let Claude read the results and respond
+        continue;
       }
 
-      // Normal completion — return the text.
       const text = resp.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
       return res.status(200).json({ reply: text || "Tell me where you're flying from and your budget, and I'll find you something." });
     }
-    return res.status(200).json({ reply: 'That took a few steps — could you narrow it down a little (where from, budget, rough dates)?' });
+    return res.status(200).json({ reply: 'Could you narrow it down a little — where from, budget, and rough dates?' });
   } catch (e) {
     console.error('concierge error:', e);
-    return res.status(500).json({ error: 'Concierge is briefly unavailable. Please try again.', detail: String((e && e.message) || e) });
+    return res.status(500).json({ error: 'Concierge is briefly unavailable. Please try again.' });
   }
 }
