@@ -60,15 +60,19 @@
       '#grt-hotels .gh-msg.err{color:#ff8da3}',
       '#grt-hotels .gh-banner{display:flex;gap:9px;align-items:center;font-size:.78rem;background:rgba(232,181,75,.12);',
       'border:1px solid rgba(232,181,75,.4);color:var(--h-gold);border-radius:11px;padding:9px 13px;margin-bottom:16px}',
-      '#grt-hotels .gh-card{display:flex;gap:14px;align-items:center;background:var(--h-panel);border:1px solid var(--h-line);',
+      '#grt-hotels .gh-card{display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:var(--h-panel);border:1px solid var(--h-line);',
       'border-radius:15px;padding:13px;margin-bottom:11px}',
-      '#grt-hotels .gh-card img{width:96px;height:72px;object-fit:cover;border-radius:11px;background:rgba(255,255,255,.05);flex:none}',
-      '#grt-hotels .gh-meta{flex:1;min-width:0}',
-      '#grt-hotels .gh-name{font-weight:700;font-size:.98rem}',
-      '#grt-hotels .gh-stars{color:var(--h-gold);font-size:.82rem}',
+      '#grt-hotels .gh-card img{width:76px;height:76px;object-fit:cover;border-radius:11px;background:rgba(255,255,255,.05);flex:none}',
+      '#grt-hotels .gh-meta{flex:1 1 150px;min-width:0}',
+      '#grt-hotels .gh-name{font-weight:700;font-size:.98rem;line-height:1.25}',
+      '#grt-hotels .gh-stars{color:var(--h-gold);font-size:.82rem;white-space:nowrap}',
       '#grt-hotels .gh-room{font-size:.8rem;color:var(--h-dim);margin-top:2px}',
+      '#grt-hotels .gh-pricecol{flex:0 0 auto;margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:7px}',
       '#grt-hotels .gh-price{font-family:"Space Grotesk",system-ui,sans-serif;font-weight:700;font-size:1.15rem;text-align:right;white-space:nowrap}',
-      '#grt-hotels .gh-pnight{font-size:.68rem;color:var(--h-faint,#6A7797);font-weight:400}',
+      '#grt-hotels .gh-pnight{font-size:.68rem;color:#6A7797;font-weight:400;white-space:nowrap}',
+      '@media(max-width:560px){#grt-hotels .gh-pricecol{flex:1 1 100%;flex-direction:row;justify-content:space-between;',
+      'align-items:center;margin-left:0;margin-top:2px;padding-top:11px;border-top:1px solid var(--h-line)}',
+      '#grt-hotels .gh-price{text-align:left}}',
       '#grt-hotels .gh-pill{display:inline-block;font-size:.66rem;font-weight:700;padding:2px 8px;border-radius:999px;margin-left:6px}',
       '#grt-hotels .gh-pill.ref{background:rgba(52,211,153,.14);color:var(--h-green)}',
       '#grt-hotels .gh-confirm{background:linear-gradient(180deg,rgba(52,211,153,.08),transparent),var(--h-panel);',
@@ -171,9 +175,9 @@
           '<div class="gh-room">' + esc(o.roomName || '') + (o.board ? ' · ' + esc(o.board) : '') +
           (o.refundable ? '<span class="gh-pill ref">Refundable</span>' : '') + '</div>' +
           '<div class="gh-room">' + esc(h.city || '') + '</div></div>' +
-          '<div><div class="gh-price">' + esc(o.currency) + ' ' + o.price +
+          '<div class="gh-pricecol"><div class="gh-price">' + esc(o.currency) + ' ' + o.price +
           '<div class="gh-pnight">' + esc(o.currency) + ' ' + per + ' / night · ' + n + ' nights</div></div>' +
-          '<div style="text-align:right;margin-top:8px"><button class="gh-ghost">Book</button></div></div>';
+          '<button class="gh-ghost">Book</button></div>';
         el.querySelector('button').addEventListener('click', function () { startBook(o, h); });
         box.appendChild(el);
       });
