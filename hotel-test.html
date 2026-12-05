@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>Hotel booking (LiteAPI sandbox) — GrandRoyal Travel</title>
+<style>
+  :root { --accent:#1E5EFF; --ink:#0f1b33; --line:#e4e8f1; }
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f6f7fb;color:#111}
+  header{background:var(--ink);color:#fff;padding:18px 20px}
+  header b{font-size:18px}
+  header .tag{display:inline-block;margin-left:8px;font-size:11px;background:#C9A227;color:#1a1200;border-radius:999px;padding:2px 8px;vertical-align:middle}
+  main{max-width:860px;margin:0 auto;padding:20px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px}
+  label{display:block;font-size:12px;font-weight:600;color:#445;margin:8px 0 4px}
+  input{width:100%;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px;font-family:inherit}
+  input:focus{outline:none;border-color:var(--accent)}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+  button{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:11px 18px;font-weight:600;font-size:14px;cursor:pointer}
+  button.ghost{background:#eef2ff;color:var(--accent)}
+  button:disabled{opacity:.5;cursor:default}
+  .hotel{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+  .hotel img{width:84px;height:64px;object-fit:cover;border-radius:8px;background:#eef2ff;flex:none}
+  .hotel .meta{flex:1;min-width:0}
+  .hotel .name{font-weight:600}
+  .hotel .sub{font-size:12px;color:#667}
+  .price{font-weight:700;color:var(--ink);white-space:nowrap}
+  .muted{color:#667;font-size:13px}
+  .note{font-size:12px;color:#667;background:#f3f6ff;border:1px solid #d9e3ff;border-radius:10px;padding:10px 12px;margin-top:10px}
+  .ok{color:#137a3f}.err{color:#b00020}
+  #pay{margin-top:12px}
+  h2{font-size:16px;margin:0 0 8px}
+</style>
+</head>
+<body>
+<header><b>GrandRoyal Hotels</b><span class="tag">LiteAPI SANDBOX — test only, no real charge</span></header>
+<main>
+
+  <!-- 1. SEARCH -->
+  <div class="card" id="searchCard">
+    <h2>Find a hotel</h2>
+    <div class="row">
+      <div><label>City</label><input id="city" value="Barcelona" /></div>
+      <div><label>Country (ISO-2)</label><input id="country" value="ES" maxlength="2" /></div>
+    </div>
+    <div class="row3">
+      <div><label>Check-in</label><input id="checkin" type="date" /></div>
+      <div><label>Check-out</label><input id="checkout" type="date" /></div>
+      <div><label>Adults</label><input id="adults" type="number" min="1" max="8" value="2" /></div>
+    </div>
+    <div style="margin-top:12px"><button id="searchBtn">Search hotels</button></div>
+    <div id="searchMsg" class="muted" style="margin-top:10px"></div>
+  </div>
+
+  <!-- 2. RESULTS -->
+  <div class="card" id="resultsCard" style="display:none">
+    <h2>Available hotels <span class="muted" id="resultsCount"></span></h2>
+    <div id="results"></div>
+  </div>
+
+  <!-- 3. GUEST + PAY -->
+  <div class="card" id="bookCard" style="display:none">
+    <h2>Guest details</h2>
+    <div id="bookSummary" class="note"></div>
+    <div class="row">
+      <div><label>First name</label><input id="fn" value="Test" /></div>
+      <div><label>Last name</label><input id="ln" value="Guest" /></div>
+    </div>
+    <label>Email</label><input id="email" type="email" value="test@grandroyaltravel.com" />
+    <div style="margin-top:12px">
+      <button id="reserveBtn">Reserve &amp; pay</button>
+      <button class="ghost" id="cancelBtn" type="button">Back</button>
+    </div>
+    <div class="note">Sandbox test card: <b>4242 4242 4242 4242</b>, any future expiry, any CVC. Nothing is charged.</div>
+    <div id="pay"></div>
+    <div id="bookMsg" class="muted" style="margin-top:10px"></div>
+  </div>
+
+  <!-- 4. CONFIRMATION -->
+  <div class="card" id="confirmCard" style="display:none">
+    <h2 class="ok">Booking confirmed ✓</h2>
+    <div id="confirmBody"></div>
+    <div style="margin-top:12px"><button class="ghost" onclick="location.href=location.pathname">New search</button></div>
+  </div>
+
+<script src="https://payment-wrapper.liteapi.travel/dist/liteAPIPayment.js?v=a1"></script>
+<script>
+// Served from the same Vercel project as the function, so a relative path is
+// same-origin — no CORS needed. (On the live booking site later, point this at
+// the absolute Vercel URL and add that origin to the allow-list in api/hotels.js.)
+const API = '/api/hotels';
+const SANDBOX = true; // this test page uses the sandbox Payment SDK
+const $ = (id) => document.getElementById(id);
+
+// sensible default dates: +21d, 2 nights
+(function initDates(){
+  const d = new Date(); d.setDate(d.getDate()+21);
+  const d2 = new Date(d); d2.setDate(d2.getDate()+2);
+  const iso = (x)=>x.toISOString().slice(0,10);
+  $('checkin').value = iso(d); $('checkout').value = iso(d2);
+})();
+
+async function call(action, payload){
+  const r = await fetch(API, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(Object.assign({action}, payload))
+  });
+  return r.json();
+}
+
+// ---- 1+2. search -> rates ----
+$('searchBtn').addEventListener('click', async () => {
+  const btn = $('searchBtn'); btn.disabled = true;
+  $('searchMsg').textContent = 'Searching…'; $('searchMsg').className='muted';
+  $('resultsCard').style.display='none'; $('bookCard').style.display='none';
+  try {
+    const s = await call('search', { cityName:$('city').value, countryCode:$('country').value, limit:20 });
+    if (!s.ok) throw new Error(s.error||'Search failed');
+    if (!s.hotels.length) { $('searchMsg').textContent='No hotels found for that city.'; return; }
+    const ids = s.hotels.slice(0,15).map(h=>h.id);
+    $('searchMsg').textContent = 'Found '+s.hotels.length+' hotels — checking live prices…';
+    const r = await call('rates', {
+      hotelIds: ids, checkin:$('checkin').value, checkout:$('checkout').value, adults:+$('adults').value, currency:'EUR', guestNationality:'DE'
+    });
+    if (!r.ok) throw new Error(r.error||'No rates available');
+    const byId = Object.fromEntries(s.hotels.map(h=>[h.id,h]));
+    render(r.offers, byId);
+    $('searchMsg').textContent='';
+  } catch(e){ $('searchMsg').textContent = e.message; $('searchMsg').className='err'; }
+  finally { btn.disabled=false; }
+});
+
+function render(offers, byId){
+  const box = $('results'); box.innerHTML='';
+  $('resultsCount').textContent = '('+offers.length+' with live availability)';
+  if(!offers.length){ box.innerHTML='<div class="muted">No rooms available for these dates.</div>'; }
+  offers.forEach(o=>{
+    const h = byId[o.hotelId] || {};
+    const el = document.createElement('div'); el.className='hotel';
+    el.innerHTML =
+      (h.thumbnail?'<img src="'+h.thumbnail+'" alt="">':'<img alt="">')+
+      '<div class="meta"><div class="name">'+(h.name||'Hotel')+(h.stars?' · '+h.stars+'★':'')+'</div>'+
+      '<div class="sub">'+(o.roomName||'')+(o.board?' · '+o.board:'')+(o.refundable?' · refundable':'')+'</div>'+
+      '<div class="sub">'+(h.city||'')+'</div></div>'+
+      '<div style="text-align:right"><div class="price">'+o.currency+' '+o.price+'</div>'+
+      '<button class="ghost" style="margin-top:6px">Book</button></div>';
+    el.querySelector('button').addEventListener('click', ()=>startBook(o, h));
+    box.appendChild(el);
+  });
+  $('resultsCard').style.display='block';
+}
+
+// ---- 3. prebook -> Payment SDK -> (returnUrl) book ----
+let current = null;
+function startBook(offer, hotel){
+  current = { offer, hotel };
+  $('bookSummary').innerHTML = '<b>'+(hotel.name||'Hotel')+'</b> · '+(offer.roomName||'')+' · '+offer.currency+' '+offer.price+
+    '<br>'+$('checkin').value+' → '+$('checkout').value;
+  $('bookCard').style.display='block'; $('pay').innerHTML=''; $('bookMsg').textContent='';
+  $('bookCard').scrollIntoView({behavior:'smooth'});
+}
+$('cancelBtn').addEventListener('click', ()=>{ $('bookCard').style.display='none'; });
+
+$('reserveBtn').addEventListener('click', async ()=>{
+  const btn=$('reserveBtn'); btn.disabled=true; $('bookMsg').textContent='Locking the rate…'; $('bookMsg').className='muted';
+  try{
+    const holder = { firstName:$('fn').value, lastName:$('ln').value, email:$('email').value };
+    const pb = await call('prebook', { offerId: current.offer.offerId });
+    if(!pb.ok) throw new Error(pb.error||'Could not lock the rate');
+    // stash what the book step (after payment redirect) will need
+    sessionStorage.setItem('grt_hotel_booking', JSON.stringify({
+      prebookId: pb.prebookId, transactionId: pb.transactionId, holder,
+      hotelName: current.hotel.name, checkin:$('checkin').value, checkout:$('checkout').value,
+      price: pb.price, currency: pb.currency
+    }));
+    $('bookMsg').textContent = 'Enter payment details below.';
+    const returnUrl = location.origin + location.pathname + '?step=confirm';
+    const pay = new LiteAPIPayment({
+      publicKey: SANDBOX ? 'sandbox' : 'live',
+      secretKey: pb.secretKey,
+      appearance: { theme: 'flat' },
+      options: { business: { name: 'GrandRoyal Travel' } },
+      targetElement: '#pay',
+      returnUrl
+    });
+    pay.handlePayment();
+  }catch(e){ $('bookMsg').textContent=e.message; $('bookMsg').className='err'; btn.disabled=false; }
+});
+
+// ---- 4. after payment redirect: confirm the booking ----
+(async function maybeConfirm(){
+  const p = new URLSearchParams(location.search);
+  if(p.get('step')!=='confirm') return;
+  const raw = sessionStorage.getItem('grt_hotel_booking');
+  if(!raw) return;
+  const d = JSON.parse(raw);
+  $('searchCard').style.display='none';
+  $('confirmCard').style.display='block';
+  $('confirmBody').innerHTML='<div class="muted">Confirming your booking…</div>';
+  try{
+    const bk = await call('book', { prebookId:d.prebookId, transactionId:d.transactionId, holder:d.holder,
+      clientReference: 'grt-'+d.prebookId });
+    if(!bk.ok) throw new Error(bk.error||'Booking could not be confirmed');
+    sessionStorage.removeItem('grt_hotel_booking');
+    $('confirmBody').innerHTML =
+      '<p><b>'+(d.hotelName||'Hotel')+'</b><br>'+d.checkin+' → '+d.checkout+'</p>'+
+      '<p>Booking ID: <b>'+(bk.bookingId||'—')+'</b><br>'+
+      'Confirmation: <b>'+(bk.confirmationCode||'—')+'</b><br>'+
+      'Status: <b>'+(bk.status||'—')+'</b><br>'+
+      'Total paid: <b>'+(d.currency||'')+' '+(d.price||'')+'</b></p>'+
+      '<div class="note">Sandbox booking — no room reserved, no money moved.</div>';
+  }catch(e){
+    $('confirmBody').innerHTML='<p class="err">'+e.message+'</p>';
+  }
+})();
+</script>
+</main>
+</body>
+</html>
